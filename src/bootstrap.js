@@ -154,6 +154,7 @@ let refreshTimer = null;
 let asked = false;
 let atlasWindow = null;
 let handoffPage = ""; // a plugin's slug to open once the first-run screen is answered
+let handoffNote = ""; // and the notice to show with it
 let catalog = null; // { data, fetchedAt }
 let advisories = null; // { data, fetchedAt }
 let last = null; // the latest review(), for the windows and the Plugins window
@@ -2498,20 +2499,30 @@ async function handoff() {
   const have = entry && (await installed()).some((a) => a.id === entry.id);
   const plan = handoffPlan(entry, { have, zv: Zotero.version });
   if (!plan) return;
+  let note = "";
   if (plan === "install") {
     const build = fileFor(entry, Zotero.version);
     const r = await installFile({ id: entry.id, name: entry.name, version: entry.version, build });
-    toast(r.ok ? `${entry.name} is installed.` : r.message);
+    note = r.ok ? `${entry.name} is installed.` : r.message;
   }
-  // Its page: right away, or once the first-run screen is answered.
-  if (pref(PREF.updates) === "ask") handoffPage = entry.slug;
-  else openWindow("find", "", entry.slug);
+  // Its page, right away or once the first-run screen is answered, with the notice on the Atlas
+  // window: a closing notice gives the focus to its own window, and one on the main window brings
+  // Zotero back over Atlas when it closes (eight seconds in, later while the pointer is on it).
+  if (pref(PREF.updates) === "ask") {
+    handoffPage = entry.slug;
+    handoffNote = note;
+  } else {
+    const win = openWindow("find", "", entry.slug);
+    if (note) toast(note, win);
+  }
 }
 
-/** A few seconds of Zotero's own notice, bottom right. */
-function toast(text) {
+/** A few seconds of Zotero's own notice, at the bottom right of `win` (the main window if none). */
+function toast(text, win) {
   try {
-    const pw = new Zotero.ProgressWindow({ closeOnClick: true });
+    const pw = new Zotero.ProgressWindow(
+      win ? { closeOnClick: true, window: win } : { closeOnClick: true },
+    );
     pw.changeHeadline("Zotero Atlas");
     pw.addDescription(text);
     pw.show();
@@ -2720,8 +2731,11 @@ function ask(window) {
   if (START_PACKS.includes(answer.start)) setPref(PREF.start, answer.start);
   if (handoffPage) {
     const slug = handoffPage;
+    const note = handoffNote;
     handoffPage = "";
-    openWindow("find", "", slug);
+    handoffNote = "";
+    const win = openWindow("find", "", slug);
+    if (note) toast(note, win);
   } else if (START_PACKS.includes(answer.start) && answer.done) openWindow("find", answer.start);
 }
 
@@ -3114,6 +3128,17 @@ function openWindow(tab, pack, plugin) {
     "zotero-atlas",
     `chrome,centerscreen,resizable,dialog=no,width=${width},height=${height}`,
     args,
+  );
+  // Opened just as another window takes the focus back (the main window, as the first-run screen
+  // closes), it can come up behind that one: it takes the focus once it has loaded.
+  const win = atlasWindow;
+  win.addEventListener?.(
+    "load",
+    () =>
+      win.setTimeout(() => {
+        if (!win.closed) win.focus();
+      }, 0),
+    { once: true },
   );
   return atlasWindow;
 }
